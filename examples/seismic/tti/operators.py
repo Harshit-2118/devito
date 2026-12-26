@@ -62,6 +62,31 @@ def trig_func(model):
     return costheta, sintheta
 
 
+def _rotated_flux(field, b, direction):
+    """Compute the divergence of b r r^T grad(field) on aligned grids."""
+    dims = field.grid.dimensions
+    order = field.space_order
+    result = 0
+    for d, rd in zip(dims, direction):
+        if rd == 0:
+            continue
+        for e, re in zip(dims, direction):
+            if re == 0:
+                continue
+            coeff = b * rd * re
+            grad = getattr(field, f'd{e.name}')
+            if d == e:
+                # Keep both factors of the diagonal flux on the same face.
+                half = d + d.spacing / 2
+                flux = _subs(coeff, d, half) * grad(fd_order=order, x0=half)
+                result += getattr(flux, f'd{d.name}')(fd_order=order, x0=d-d.spacing/2)
+            else:
+                # Mixed terms must share a node, not different half-grid points.
+                flux = coeff * grad(fd_order=order)
+                result += getattr(flux, f'd{d.name}')(fd_order=order)
+    return result
+
+
 def Gzz_centered(model, field, b=None):
     """
     3D rotated second order derivative in the direction z.
@@ -85,23 +110,7 @@ def Gzz_centered(model, field, b=None):
     b = getattr(model, 'b', 1) if b is None else b
     costheta, sintheta, cosphi, sinphi = trig_func(model)
 
-    order1 = field.space_order // 2
-    x, y, z = field.grid.dimensions
-    dx, dy, dz = x.spacing/2, y.spacing/2, z.spacing/2
-
-    Gz = (_subs(b, x, x+dx) * sintheta * cosphi * field.dx(fd_order=order1, x0=x+dx) +
-          _subs(b, y, y+dy) * sintheta * sinphi * field.dy(fd_order=order1, x0=y+dy) +
-          _subs(b, z, z+dz) * costheta * field.dz(fd_order=order1, x0=z+dz))
-
-    Gzz = (Gz * costheta).dz(fd_order=order1, x0=z-dz)
-    # Add rotated derivative if angles are not zero. If angles are
-    # zeros then `0*Gz = 0` and doesn't have any `.dy` ....
-    if sintheta != 0:
-        Gzz += (Gz * sintheta * cosphi).dx(fd_order=order1, x0=x-dx)
-    if sinphi != 0:
-        Gzz += (Gz * sintheta * sinphi).dy(fd_order=order1, x0=y-dy)
-
-    return Gzz
+    return _rotated_flux(field, b, (sintheta * cosphi, sintheta * sinphi, costheta))
 
 
 def Gzz_centered_2d(model, field, b=None):
@@ -127,19 +136,7 @@ def Gzz_centered_2d(model, field, b=None):
     b = getattr(model, 'b', 1) if b is None else b
     costheta, sintheta = trig_func(model)
 
-    order1 = field.space_order // 2
-    x, y = field.grid.dimensions
-    dx, dy = x.spacing/2, y.spacing/2
-
-    Gz = (_subs(b, x, x+dx) * sintheta * field.dx(fd_order=order1, x0=x+dx) +
-          _subs(b, y, y+dy) * costheta * field.dy(fd_order=order1, x0=y+dy))
-    Gzz = (Gz * costheta).dy(fd_order=order1, x0=y-dy)
-
-    # Add rotated derivative if angles are not zero. If angles are
-    # zeros then `0*Gz = 0` and doesn't have any `.dy` ....
-    if sintheta != 0:
-        Gzz += (Gz * sintheta).dx(fd_order=order1, x0=x-dx)
-    return Gzz
+    return _rotated_flux(field, b, (sintheta, costheta))
 
 
 # Centered case produces directly Gxx + Gyy
@@ -171,7 +168,7 @@ def Gh_centered(model, field, b=None):
         Gzz = Gzz_centered_2d(model, field, b=b)
     if b is not None:
         _diff = lambda f, d: getattr(f, f'd{d.name}')
-        so = field.space_order // 2
+        so = field.space_order
         lap = 0
         for d in model.space_dimensions:
             x0 = d + d.spacing / 2
