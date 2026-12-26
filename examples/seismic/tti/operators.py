@@ -66,24 +66,21 @@ def _rotated_flux(field, b, direction):
     """Compute the divergence of b r r^T grad(field) on aligned grids."""
     dims = field.grid.dimensions
     order = field.space_order
+    axes = [(d, r, getattr(field, f'd{d.name}'))
+            for d, r in zip(dims, direction, strict=True) if r != 0]
     result = 0
-    for d, rd in zip(dims, direction):
-        if rd == 0:
-            continue
-        for e, re in zip(dims, direction):
-            if re == 0:
-                continue
-            coeff = b * rd * re
-            grad = getattr(field, f'd{e.name}')
-            if d == e:
-                # Keep both factors of the diagonal flux on the same face.
-                half = d + d.spacing / 2
-                flux = _subs(coeff, d, half) * grad(fd_order=order, x0=half)
-                result += getattr(flux, f'd{d.name}')(fd_order=order, x0=d-d.spacing/2)
-            else:
-                # Mixed terms must share a node, not different half-grid points.
-                flux = coeff * grad(fd_order=order)
-                result += getattr(flux, f'd{d.name}')(fd_order=order)
+    for d, rd, grad in axes:
+        half = d + d.spacing / 2
+        coeff = _subs(b * rd * rd, d, half)
+        flux = coeff * grad(fd_order=order, x0=half)
+        result += getattr(flux, f'd{d.name}')(fd_order=order, x0=d-d.spacing/2)
+
+        # Mixed terms share a node and can use one outer derivative per axis.
+        if len(axes) > 1:
+            transverse = sum(re * derivative(fd_order=order)
+                             for e, re, derivative in axes if e != d)
+            flux = b * rd * transverse
+            result += getattr(flux, f'd{d.name}')(fd_order=order)
     return result
 
 

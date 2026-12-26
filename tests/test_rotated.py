@@ -21,7 +21,7 @@ def test_rotated_plane_wave(dim):
     projection = Gzz_centered_2d if dim == 2 else Gzz_centered
 
     for order, tolerance in [(4, 1e-4), (8, 1e-8)]:
-        def field(name):
+        def field(name, order=order):
             return Function(name=name, grid=grid, space_order=order, dtype=np.float64)
 
         q, a, h = map(field, ('q', 'a', 'h'))
